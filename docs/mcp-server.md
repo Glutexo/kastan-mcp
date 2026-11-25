@@ -12,18 +12,19 @@ Users with Docker can run the prebuilt AMD64 or ARM64 Linux image instead of ins
 [container guide](containers.md#mcp-image) provides the complete `docker run` client configuration and image-tag
 policy.
 
-The MCP server requires Git and Swift 6.3 or newer. It supports macOS 13 or newer and Linux. Build and test its
-separate Swift package from the repository root:
+The MCP server requires Git and Swift 6.3 or newer. It supports macOS 13 or newer and Linux. Build and test the Swift package from its own repository:
 
 ```sh
-swift build --package-path MCPServer -c release
-swift test --package-path MCPServer
+git clone https://github.com/Glutexo/kastan-mcp.git
+cd kastan-mcp
+swift build -c release
+swift test
 ```
 
 Print the directory containing the resulting `kastan-mcp` executable:
 
 ```sh
-swift build --package-path MCPServer -c release --show-bin-path
+swift build -c release --show-bin-path
 ```
 
 ## Local stdio Configuration
@@ -55,7 +56,7 @@ For a local HTTP smoke test, generate a private token and bind the server only t
 
 ```sh
 export KASTAN_MCP_BEARER_TOKEN="$(openssl rand -hex 32)"
-swift run --package-path MCPServer kastan-mcp \
+swift run kastan-mcp \
   --transport http \
   --host 127.0.0.1 \
   --port 8080

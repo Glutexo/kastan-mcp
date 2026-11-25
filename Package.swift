@@ -11,7 +11,7 @@ let package = Package(
         .executable(name: "kastan-mcp", targets: ["KastanMCP"]),
     ],
     dependencies: [
-        .package(name: "kastan", path: ".."),
+        .package(url: "https://github.com/Glutexo/kastan.git", .upToNextMinor(from: "0.10.1")),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),
         .package(url: "https://github.com/apple/swift-nio.git", exact: "2.101.2"),
         .package(url: "https://github.com/vapor/jwt-kit.git", exact: "5.6.0"),

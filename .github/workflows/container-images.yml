@@ -12,13 +12,12 @@ on:
       - .dockerignore
       - Dockerfile
       - Package.swift
+      - Package.resolved
       - Sources/**
-      - MCPServer/Package.swift
-      - MCPServer/Package.resolved
-      - MCPServer/Sources/**
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   packages: write
 
@@ -28,31 +27,24 @@ concurrency:
 
 jobs:
   image:
-    name: ${{ matrix.title }}
+    name: Kaštan MCP image
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: cli
-            image: kastan-cli
-            cache_scope: kastan-cli
-            title: Kaštan CLI image
-            description: Personal IDOS searches from a containerized command line
-          - target: mcp
-            image: kastan-mcp
-            cache_scope: kastan-mcp-linux-amd64
-            title: Kaštan MCP image
-            description: Read-only IDOS search tools over MCP stdio or Streamable HTTP
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
 
-      - name: Set up QEMU
-        if: matrix.target == 'cli'
-        uses: docker/setup-qemu-action@v4
+      - name: Check CI and executable version for a release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+            --commit "$GITHUB_SHA" --branch main --status success --json conclusion --jq 'length')"
+          test "$passed" -gt 0
+          version="$(sed -n 's/.*let version = "\([^"]*\)".*/\1/p' Sources/KastanMCP/KastanMCP.swift)"
+          test "$GITHUB_REF_NAME" = "v$version"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -61,36 +53,28 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          target: ${{ matrix.target }}
+          target: mcp
           load: true
-          tags: ${{ matrix.image }}:test
+          tags: kastan-mcp:test
           build-args: |
             KASTAN_VERSION=test
             KASTAN_REVISION=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.cache_scope }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}
+          cache-from: type=gha,scope=kastan-mcp-linux-amd64
+          cache-to: type=gha,mode=max,scope=kastan-mcp-linux-amd64
 
       - name: Test image metadata
         env:
-          IMAGE: ${{ matrix.image }}:test
+          IMAGE: kastan-mcp:test
         run: |
           test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$IMAGE")" = test
           test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE")" = "$GITHUB_SHA"
           test "$(docker image inspect --format '{{ .Config.User }}' "$IMAGE")" = '65532:65532'
 
-      - name: Test CLI image
-        if: matrix.target == 'cli'
-        run: |
-          set -o pipefail
-          docker run --rm "${{ matrix.image }}:test" --language cs --help |
-            grep --fixed-strings '🌰 Použití:'
-
       - name: Test MCP image
-        if: matrix.target == 'mcp'
         run: |
           set -euo pipefail
           request='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"container-smoke-test","version":"1.0"}}}'
-          coproc server { docker run --rm --interactive "${{ matrix.image }}:test"; }
+          coproc server { docker run --rm --interactive "kastan-mcp:test"; }
           server_pid=$server_PID
           input_fd=${server[1]}
           output_fd=${server[0]}
@@ -101,14 +85,13 @@ jobs:
           printf '%s\n' "$response" | grep --fixed-strings 'kastan-mcp'
 
       - name: Test MCP HTTP image
-        if: matrix.target == 'mcp'
         run: |
           set -euo pipefail
           token='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
           container_id="$(docker run --rm --detach \
             --publish 127.0.0.1::8080 \
             --env KASTAN_MCP_BEARER_TOKEN="$token" \
-            "${{ matrix.image }}:test" \
+            "kastan-mcp:test" \
             --transport http --host 0.0.0.0)"
           trap 'docker rm --force "$container_id" >/dev/null 2>&1 || true' EXIT
           port="$(docker port "$container_id" 8080/tcp | sed -n 's/.*://p' | head -n 1)"
@@ -139,7 +122,6 @@ jobs:
           printf '%s\n' "$response" | grep --fixed-strings 'kastan-mcp'
 
       - name: Test MCP OAuth discovery image
-        if: matrix.target == 'mcp'
         run: |
           set -euo pipefail
           container_id="$(docker run --rm --detach \
@@ -148,7 +130,7 @@ jobs:
             --env KASTAN_MCP_OAUTH_ISSUER=https://kastan-test.authkit.app \
             --env KASTAN_MCP_OAUTH_RESOURCE=https://mcp.example.com/mcp \
             --env KASTAN_MCP_OAUTH_REQUIRED_SCOPES=openid \
-            "${{ matrix.image }}:test" \
+            "kastan-mcp:test" \
             --transport http --host 0.0.0.0)"
           trap 'docker rm --force "$container_id" >/dev/null 2>&1 || true' EXIT
           port="$(docker port "$container_id" 8080/tcp | sed -n 's/.*://p' | head -n 1)"
@@ -176,47 +158,6 @@ jobs:
             "http://127.0.0.1:$port/mcp")"
           printf '%s\n' "$headers" | grep --fixed-strings \
             'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"'
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request' && matrix.target == 'cli'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Generate image metadata
-        if: github.event_name != 'pull_request' && matrix.target == 'cli'
-        id: metadata
-        uses: docker/metadata-action@v6
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
-          flavor: latest=false
-          tags: |
-            type=raw,value=main,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
-            type=sha,prefix=sha-
-          labels: |
-            org.opencontainers.image.title=${{ matrix.title }}
-            org.opencontainers.image.description=${{ matrix.description }}
-
-      - name: Publish CLI multi-platform image
-        if: github.event_name != 'pull_request' && matrix.target == 'cli'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: ${{ matrix.target }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
-          build-args: |
-            KASTAN_VERSION=${{ steps.metadata.outputs.version }}
-            KASTAN_REVISION=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.cache_scope }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}
 
   # Swift release builds for ARM are too slow and variable under QEMU. The
   # distributed builder maps each platform to native GitHub-hosted hardware.

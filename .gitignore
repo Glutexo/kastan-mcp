@@ -1,8 +1,6 @@
 .DS_Store
 /.build
-/MCPServer/.build
 /dist
-/Packages
 xcuserdata/
 DerivedData/
 .swiftpm/configuration/registries.json

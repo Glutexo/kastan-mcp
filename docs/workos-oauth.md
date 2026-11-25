@@ -73,7 +73,7 @@ export KASTAN_MCP_OAUTH_ISSUER="$AUTHKIT_ISSUER"
 export KASTAN_MCP_OAUTH_RESOURCE="$MCP_RESOURCE"
 export KASTAN_MCP_OAUTH_REQUIRED_SCOPES="openid"
 
-swift run --package-path MCPServer kastan-mcp \
+swift run kastan-mcp \
   --transport http \
   --host 0.0.0.0 \
   --port 8080

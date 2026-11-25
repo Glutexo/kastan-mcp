@@ -1,5 +1,5 @@
 import Foundation
-@testable import Kastan
+import Kastan
 @testable import KastanMCP
 import MCP
 import Testing
