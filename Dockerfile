@@ -14,6 +14,7 @@ RUN git config --global http.version HTTP/1.1 \
     && swift package resolve --force-resolved-versions
 
 COPY Sources ./Sources
+COPY Tests ./Tests
 
 RUN swift build \
         \
