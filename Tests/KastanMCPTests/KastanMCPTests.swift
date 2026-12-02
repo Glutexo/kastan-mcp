@@ -7,7 +7,7 @@ import Testing
 @Test func stdioAcceptsCodexExperimentalCapabilities() async throws {
     let server = await KastanMCPServer.makeServer(dataSource: MockIDOSClient())
     let (client, transport) = await InMemoryTransport.createConnectedPair()
-    try await server.start(transport: StdioClientTransport(transport))
+    try await server.start(transport: MCPClientTransport(transport))
     try await client.connect()
     var responses = await client.receive().makeAsyncIterator()
 

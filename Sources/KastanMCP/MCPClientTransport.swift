@@ -2,8 +2,8 @@ import Foundation
 import Logging
 import MCP
 
-/// Lets stdio clients advertise experimental capabilities that Kaštan does not use.
-actor StdioClientTransport: Transport {
+/// Lets clients advertise experimental capabilities that Kaštan does not use.
+actor MCPClientTransport: Transport, HTTPContextProviding {
     private let transport: any Transport
 
     nonisolated let logger: Logger
@@ -23,6 +23,10 @@ actor StdioClientTransport: Transport {
 
     func send(_ data: Data) async throws {
         try await transport.send(data)
+    }
+
+    func httpRequestContext(for id: ID) async -> HTTPRequest? {
+        await (transport as? any HTTPContextProviding)?.httpRequestContext(for: id)
     }
 
     func receive() -> AsyncThrowingStream<Data, Error> {

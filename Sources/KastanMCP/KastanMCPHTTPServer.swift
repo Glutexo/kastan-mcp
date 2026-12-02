@@ -169,7 +169,7 @@ actor KastanMCPHTTPApplication {
         )
 
         do {
-            try await server.start(transport: transport)
+            try await server.start(transport: MCPClientTransport(transport))
             let response = await transport.handleRequest(request)
             await server.stop()
             return response
