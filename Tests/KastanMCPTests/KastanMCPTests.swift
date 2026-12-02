@@ -4,6 +4,33 @@ import Kastan
 import MCP
 import Testing
 
+@Test func stdioAcceptsCodexExperimentalCapabilities() async throws {
+    let server = await KastanMCPServer.makeServer(dataSource: MockIDOSClient())
+    let (client, transport) = await InMemoryTransport.createConnectedPair()
+    try await server.start(transport: StdioClientTransport(transport))
+    try await client.connect()
+    var responses = await client.receive().makeAsyncIterator()
+
+    try await client.send(Data("""
+        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+          "protocolVersion":"2025-06-18",
+          "clientInfo":{"name":"codex","version":"1"},
+          "capabilities":{"experimental":{"io.modelcontextprotocol/ui":{}},
+                          "elicitation":{"form":{},"url":{}}}
+        }}
+        """.utf8))
+    let initializeResponse = try #require(await responses.next())
+    let initialized = try JSONDecoder().decode(Response<Initialize>.self, from: initializeResponse)
+    #expect(try initialized.result.get().protocolVersion == "2025-06-18")
+
+    try await client.send(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8))
+    try await client.send(Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#.utf8))
+    let toolsResponse = try #require(await responses.next())
+    let tools = try JSONDecoder().decode(Response<ListTools>.self, from: toolsResponse)
+    #expect(try tools.result.get().tools.contains { $0.name == "list_timetables" })
+    await server.stop()
+}
+
 @Test func serverAdvertisesReadOnlyKastanTools() async throws {
     let server = await KastanMCPServer.makeServer(dataSource: MockIDOSClient())
     let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()

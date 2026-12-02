@@ -44,6 +44,8 @@ commonly accept an entry shaped like this:
 
 The client must reserve standard input and output for MCP communication. Kaštan does not require credentials or
 environment variables.
+Codex and other stdio clients can advertise experimental MCP extensions during initialization. Kaštan provides
+its regular read-only tools without requiring those extensions.
 
 ## Remote Streamable HTTP
 

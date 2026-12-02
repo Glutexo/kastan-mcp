@@ -70,7 +70,7 @@ enum KastanMCPServer {
 
     static func runStdio(dataSource: any IDOSClienting) async throws {
         let server = await makeServer(dataSource: dataSource)
-        let transport = StdioTransport()
+        let transport = await StdioClientTransport(StdioTransport())
         try await server.start(transport: transport)
         await server.waitUntilCompleted()
     }
