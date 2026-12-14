@@ -43,7 +43,6 @@ import Testing
     let names = tools.map(\.name)
     #expect(names == [
         "suggest_places",
-        "search_stations",
         "search_station_timetable_lines",
         "search_station_timetable_stops",
         "find_connections",
@@ -58,6 +57,11 @@ import Testing
         let properties = $0.inputSchema.objectValue?["properties"]?.objectValue
         return properties?["dataSource"] == nil && properties?["source"] == nil
     })
+    let suggest = try #require(tools.first { $0.name == "suggest_places" })
+    #expect(suggest.inputSchema.objectValue?["required"] == ["prefix"])
+    let properties = try #require(suggest.inputSchema.objectValue?["properties"]?.objectValue)
+    #expect(properties["stationsOnly"]?.objectValue?["type"] == "boolean")
+    #expect(suggest.outputSchema?.objectValue?["required"] == ["query", "timetable", "suggestions"])
     #expect(tools.first { $0.name == "find_connections" }?.inputSchema.objectValue?["required"] == ["from", "to"])
     #expect(tools.first { $0.name == "find_connections" }?.outputSchema?.objectValue?["required"] == ["request", "connections"])
     let connectionProperties = try #require(
@@ -262,7 +266,7 @@ import Testing
     let tools = KastanMCPTools(dataSource: MockIDOSClient())
     let calls: [(name: String, arguments: [String: Value])] = [
         ("suggest_places", ["prefix": "Svinov", "timetable": "odis"]),
-        ("search_stations", ["prefix": "Svinov", "timetable": "odis"]),
+        ("suggest_places", ["prefix": "Praha", "timetable": "odis", "stationsOnly": true]),
         (
             "search_station_timetable_lines",
             ["prefix": "301", "timetable": "odis", "municipality": "FM"]
@@ -290,23 +294,74 @@ import Testing
     }
 }
 
-@Test func suggestionAndStationToolsUseTheirDistinctLibraryOperations() async {
+@Test func placeSuggestionsSearchAllPlacesByDefaultAndWhenExplicitlyRequested() async {
     let mock = MockIDOSClient()
     let tools = KastanMCPTools(dataSource: mock)
 
-    let suggestions = await tools.call(
+    let defaultResult = await tools.call(name: "suggest_places", arguments: ["prefix": "Svinov"])
+    #expect(defaultResult.structuredContent?.objectValue?["suggestions"]?.arrayValue?.count == 1)
+    #expect(await mock.lastSuggestionQuery == QueryCall(prefix: "Svinov", limit: 8, timetableSlug: "vlakyautobusymhdvse"))
+
+    let explicit = await tools.call(
         name: "suggest_places",
-        arguments: ["prefix": "Svinov", "timetable": "odis", "limit": 3]
+        arguments: ["prefix": "Ostrava", "timetable": "odis", "limit": 3, "stationsOnly": false]
     )
-    let stations = await tools.call(
-        name: "search_stations",
-        arguments: ["prefix": "Praha"]
+    #expect(explicit.structuredContent?.objectValue?["suggestions"]?.arrayValue?.count == 1)
+    #expect(await mock.lastSuggestionQuery == QueryCall(prefix: "Ostrava", limit: 3, timetableSlug: "odis"))
+    #expect(await mock.lastStationQuery == nil)
+}
+
+@Test func stationsOnlySearchesStationsUsingTheSameSuggestionSchema() async throws {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    let result = await tools.call(
+        name: "suggest_places",
+        arguments: ["prefix": "Praha", "stationsOnly": true, "timetable": "pid", "limit": 4]
     )
 
-    #expect(suggestions.structuredContent?.objectValue?["suggestions"]?.arrayValue?.count == 1)
-    #expect(stations.structuredContent?.objectValue?["stations"]?.arrayValue?.count == 1)
-    #expect(await mock.lastSuggestionQuery == QueryCall(prefix: "Svinov", limit: 3, timetableSlug: "odis"))
+    #expect(await mock.lastStationQuery == QueryCall(prefix: "Praha", limit: 4, timetableSlug: "pid"))
+    #expect(await mock.lastSuggestionQuery == nil)
+    let output = try #require(result.structuredContent?.objectValue)
+    #expect(output["suggestions"]?.arrayValue?.first?.objectValue?["text"] == "Praha hl.n.")
+    #expect(output["stations"] == nil)
+    let json = try #require(text(from: result.content))
+    #expect(try JSONDecoder().decode(Value.self, from: Data(json.utf8)) == result.structuredContent)
+}
+
+@Test func stationAliasRemainsCallableThroughMCPWithItsOriginalResponse() async throws {
+    let mock = MockIDOSClient()
+    let server = await KastanMCPServer.makeServer(dataSource: mock)
+    let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()
+    let client = Client(name: "kastan-mcp-tests", version: "1.0.0", configuration: .strict)
+    try await server.start(transport: serverTransport)
+    try await client.connect(transport: clientTransport)
+
+    let result: (content: [Tool.Content], isError: Bool?) = try await client.callTool(
+        name: "search_stations", arguments: ["prefix": "Praha"]
+    )
+    await client.disconnect()
+    await server.stop()
+
+    #expect(result.isError == false)
     #expect(await mock.lastStationQuery == QueryCall(prefix: "Praha", limit: 8, timetableSlug: "vlakyautobusymhdvse"))
+    let json = try #require(text(from: result.content))
+    let output = try JSONDecoder().decode(Value.self, from: Data(json.utf8))
+    #expect(output.objectValue?["stations"]?.arrayValue?.first?.objectValue?["text"] == "Praha hl.n.")
+    #expect(output.objectValue?["suggestions"] == nil)
+}
+
+@Test func invalidStationOptionsAreRejectedBeforeLookup() async {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    let invalid = await tools.call(name: "suggest_places", arguments: ["prefix": "Praha", "stationsOnly": "true"])
+    let legacy = await tools.call(name: "search_stations", arguments: ["prefix": "Praha", "stationsOnly": false])
+
+    #expect(invalid.isError == true)
+    #expect(text(from: invalid.content) == "Error: Argument 'stationsOnly' must be a boolean.")
+    #expect(legacy.isError == true)
+    #expect(text(from: legacy.content) == "Error: Unknown argument: stationsOnly.")
+    #expect(await mock.lastStationQuery == nil)
+    #expect(await mock.lastSuggestionQuery == nil)
 }
 
 @Test func stationTimetableSuggestionToolsKeepLineDirectionContext() async {

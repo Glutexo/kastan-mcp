@@ -138,10 +138,11 @@ struct KastanMCPTools: Sendable {
         Tool(
             name: "suggest_places",
             title: "Suggest IDOS places",
-            description: "Suggest stops, addresses, and other places matching a text prefix in an IDOS timetable.",
+            description: "Suggest IDOS places by prefix. Set stationsOnly to true to search only stations and stops.",
             inputSchema: objectSchema(
                 properties: [
                     "prefix": stringSchema("Text prefix to suggest places for."),
+                    "stationsOnly": booleanSchema("Search the station and stop catalog directly. Defaults to false."),
                     "timetable": timetableSchema,
                     "limit": integerSchema("Maximum number of suggestions to return. Defaults to 8.", minimum: 1, maximum: 20),
                 ],
@@ -149,21 +150,6 @@ struct KastanMCPTools: Sendable {
             ),
             annotations: readOnlyAnnotations(title: "Suggest IDOS places"),
             outputSchema: MCPOutputSchemas.suggestedPlaces
-        ),
-        Tool(
-            name: "search_stations",
-            title: "Search IDOS stations",
-            description: "Search only stations and stops matching a text prefix in an IDOS timetable.",
-            inputSchema: objectSchema(
-                properties: [
-                    "prefix": stringSchema("Station or stop name prefix to search for."),
-                    "timetable": timetableSchema,
-                    "limit": integerSchema("Maximum number of stations to return. Defaults to 8.", minimum: 1, maximum: 20),
-                ],
-                required: ["prefix"]
-            ),
-            annotations: readOnlyAnnotations(title: "Search IDOS stations"),
-            outputSchema: MCPOutputSchemas.stations
         ),
         Tool(
             name: "search_station_timetable_lines",
@@ -315,10 +301,8 @@ struct KastanMCPTools: Sendable {
     func call(name: String, arguments: [String: Value]) async -> CallTool.Result {
         do {
             let output: any Encodable = switch name {
-            case "suggest_places":
-                try await suggestPlaces(arguments)
-            case "search_stations":
-                try await searchStations(arguments)
+            case "suggest_places", "search_stations":
+                try await suggestPlaces(arguments, legacyStations: name == "search_stations")
             case "search_station_timetable_lines":
                 try await searchStationTimetableLines(arguments)
             case "search_station_timetable_stops":
@@ -346,22 +330,24 @@ struct KastanMCPTools: Sendable {
         }
     }
 
-    private func suggestPlaces(_ values: [String: Value]) async throws -> SuggestedPlacesOutput {
-        let arguments = try ToolArguments(values, allowed: ["prefix", "timetable", "limit"])
+    /// The unlisted search_stations alias retains its original arguments and JSON key for existing callers.
+    private func suggestPlaces(_ values: [String: Value], legacyStations: Bool) async throws -> any Encodable {
+        var allowed: Set<String> = ["prefix", "timetable", "limit"]
+        if !legacyStations { allowed.insert("stationsOnly") }
+        let arguments = try ToolArguments(values, allowed: allowed)
         let prefix = try arguments.requiredString("prefix")
+        let stationsOnly = try arguments.boolean("stationsOnly", default: legacyStations)
         let timetable = try dataSource.resolveTimetable(arguments.optionalString("timetable"))
         let limit = try arguments.integer("limit", default: 8, range: 1...20)
-        let suggestions = try await dataSource.suggest(prefix: prefix, limit: limit, timetable: timetable)
+        let suggestions = if stationsOnly {
+            try await dataSource.searchStations(prefix: prefix, limit: limit, timetable: timetable)
+        } else {
+            try await dataSource.suggest(prefix: prefix, limit: limit, timetable: timetable)
+        }
+        if legacyStations {
+            return StationsOutput(query: prefix, timetable: timetable, stations: suggestions)
+        }
         return SuggestedPlacesOutput(query: prefix, timetable: timetable, suggestions: suggestions)
-    }
-
-    private func searchStations(_ values: [String: Value]) async throws -> StationsOutput {
-        let arguments = try ToolArguments(values, allowed: ["prefix", "timetable", "limit"])
-        let prefix = try arguments.requiredString("prefix")
-        let timetable = try dataSource.resolveTimetable(arguments.optionalString("timetable"))
-        let limit = try arguments.integer("limit", default: 8, range: 1...20)
-        let stations = try await dataSource.searchStations(prefix: prefix, limit: limit, timetable: timetable)
-        return StationsOutput(query: prefix, timetable: timetable, stations: stations)
     }
 
     private func searchStationTimetableLines(

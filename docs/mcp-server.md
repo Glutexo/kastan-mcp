@@ -147,8 +147,7 @@ The server advertises these read-only tools:
 
 | Tool | Required arguments | Behavior |
 | --- | --- | --- |
-| `suggest_places` | `prefix` | Suggests stops, addresses, municipalities, and other IDOS places. |
-| `search_stations` | `prefix` | Searches only stations and stops. |
+| `suggest_places` | `prefix` | Suggests IDOS places by name. Set `stationsOnly` to `true` for stations and stops. |
 | `search_station_timetable_lines` | `prefix` | Suggests MHD or integrated-transport lines together with their terminal pairs. |
 | `search_station_timetable_stops` | `prefix`, `line` | Suggests stops served by one line returned by the line search. |
 | `find_connections` | `from`, `to` | Finds public-transport connections between two places. |
@@ -159,7 +158,21 @@ The server advertises these read-only tools:
 
 ### Place, Station, Line, and Stop Search
 
-The four suggestion tools accept a `timetable` and a `limit` in addition to their required arguments. The default
+`suggest_places` searches all places, including addresses and municipalities, when you omit `stationsOnly`
+or set it to `false`. Set it to `true` to search the IDOS station and stop catalog directly. In either mode,
+the JSON text and structured content include `query`, `timetable`, and a `suggestions` array.
+
+This example finds up to five stations or stops in the Prague + PID timetable.
+
+```json
+{"prefix": "Praha", "timetable": "pid", "stationsOnly": true, "limit": 5}
+```
+
+Clients that call `search_stations` directly can still use its original arguments and read the `stations`
+array. The alias is omitted from `tools/list`. Clients that discover tools from that list should use
+`suggest_places` with `stationsOnly: true` and read `suggestions`.
+
+The three suggestion tools accept a `timetable` and a `limit` in addition to their required arguments. The default
 limit is 8, and callers can request from 1 through 20 results. `search_station_timetable_stops` expects the exact
 `line` value returned by `search_station_timetable_lines`, preserving its direction context.
 The two Station Timetable suggestion tools also accept `municipality`; use the same value for both calls and the

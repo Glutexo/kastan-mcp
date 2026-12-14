@@ -520,15 +520,6 @@ enum MCPOutputSchemas {
         required: ["query", "timetable", "suggestions"]
     )
 
-    static let stations = objectSchema(
-        properties: [
-            "query": stringSchema,
-            "timetable": timetableSchema,
-            "stations": arraySchema(items: suggestionSchema),
-        ],
-        required: ["query", "timetable", "stations"]
-    )
-
     static let stationTimetableLines = objectSchema(
         properties: [
             "query": stringSchema,
