@@ -274,7 +274,7 @@ struct KastanMCPTools: Sendable {
             inputSchema: objectSchema(
                 properties: [
                     "id": stringSchema("Opaque service ID returned by Kaštan."),
-                    "timetable": stringSchema("Optional timetable context for legacy service IDs that do not embed a timetable slug."),
+                    "timetable": stringSchema("Optional timetable ID, shortcut, name or word prefixes for legacy service IDs without a timetable slug."),
                     "language": languageSchema,
                 ],
                 required: ["id"]
@@ -285,8 +285,10 @@ struct KastanMCPTools: Sendable {
         Tool(
             name: "list_timetables",
             title: "List IDOS timetables",
-            description: "List timetable slugs and English display names accepted by the Kaštan tools.",
-            inputSchema: objectSchema(properties: [:]),
+            description: "List IDOS timetable slugs and English names. Filter locally by name, shortcut or word beginnings.",
+            inputSchema: objectSchema(properties: [
+                "query": stringSchema("Optional timetable ID, Czech or English name, shortcut or word prefixes. Try 'jmk', 'vla aut' or 'ž n s'. Shared shortcuts return all choices."),
+            ]),
             annotations: .init(
                 title: "List IDOS timetables",
                 readOnlyHint: true,
@@ -337,7 +339,7 @@ struct KastanMCPTools: Sendable {
         let arguments = try ToolArguments(values, allowed: allowed)
         let prefix = try arguments.requiredString("prefix")
         let stationsOnly = try arguments.boolean("stationsOnly", default: legacyStations)
-        let timetable = try dataSource.resolveTimetable(arguments.optionalString("timetable"))
+        let timetable = try dataSource.resolveTimetableArgument(arguments.optionalString("timetable"))
         let limit = try arguments.integer("limit", default: 8, range: 1...20)
         let suggestions = if stationsOnly {
             try await dataSource.searchStations(prefix: prefix, limit: limit, timetable: timetable)
@@ -358,7 +360,7 @@ struct KastanMCPTools: Sendable {
             allowed: ["prefix", "timetable", "municipality", "limit"]
         )
         let prefix = try arguments.requiredString("prefix")
-        let timetable = try dataSource.resolveTimetable(arguments.optionalString("timetable"))
+        let timetable = try dataSource.resolveTimetableArgument(arguments.optionalString("timetable"))
         let municipality = try dataSource.resolveStationTimetableMunicipality(
             arguments.optionalString("municipality"),
             timetable: timetable
@@ -387,7 +389,7 @@ struct KastanMCPTools: Sendable {
         )
         let prefix = try arguments.requiredString("prefix")
         let line = try arguments.requiredString("line")
-        let timetable = try dataSource.resolveTimetable(arguments.optionalString("timetable"))
+        let timetable = try dataSource.resolveTimetableArgument(arguments.optionalString("timetable"))
         let municipality = try dataSource.resolveStationTimetableMunicipality(
             arguments.optionalString("municipality"),
             timetable: timetable
@@ -415,7 +417,7 @@ struct KastanMCPTools: Sendable {
             allowed: Set(["from", "to", "timetable", "date", "time", "isArrival", "limit"])
                 .union(Self.connectionOptionArgumentNames)
         )
-        let timetable = try dataSource.resolveTimetable(arguments.optionalString("timetable"))
+        let timetable = try dataSource.resolveTimetableArgument(arguments.optionalString("timetable"))
         try validateConnectionOptions(in: values, timetable: timetable)
         let request = TransitConnectionRequest(
             timetable: timetable,
@@ -483,7 +485,7 @@ struct KastanMCPTools: Sendable {
 
     private func findDepartures(_ values: [String: Value]) async throws -> DeparturesOutput {
         let arguments = try ToolArguments(values, allowed: ["station", "timetable", "date", "time", "isArrival", "limit"])
-        let timetable = try dataSource.resolveTimetable(arguments.optionalString("timetable"))
+        let timetable = try dataSource.resolveTimetableArgument(arguments.optionalString("timetable"))
         let request = TransitDeparturesRequest(
             timetable: timetable,
             station: try arguments.requiredString("station"),
@@ -504,7 +506,7 @@ struct KastanMCPTools: Sendable {
                 "language",
             ]
         )
-        let timetable = try dataSource.resolveTimetable(arguments.optionalString("timetable"))
+        let timetable = try dataSource.resolveTimetableArgument(arguments.optionalString("timetable"))
         let request = TransitStationTimetableRequest(
             timetable: timetable,
             municipality: try dataSource.resolveStationTimetableMunicipality(
@@ -532,7 +534,7 @@ struct KastanMCPTools: Sendable {
         if let timetableValue = try arguments.optionalString("timetable") {
             service = try await dataSource.serviceDetail(
                 id: id,
-                timetable: dataSource.resolveTimetable(timetableValue),
+                timetable: dataSource.resolveTimetableArgument(timetableValue),
                 language: language
             )
         } else {
@@ -542,8 +544,9 @@ struct KastanMCPTools: Sendable {
     }
 
     private func listTimetables(_ values: [String: Value]) throws -> TimetablesOutput {
-        _ = try ToolArguments(values, allowed: [])
-        return TimetablesOutput(timetables: dataSource.timetables)
+        let arguments = try ToolArguments(values, allowed: ["query"])
+        let query = try arguments.optionalString("query")
+        return TimetablesOutput(timetables: query.map(dataSource.matchingTimetables) ?? dataSource.timetables)
     }
 
     private func success(_ output: any Encodable) throws -> CallTool.Result {
@@ -610,7 +613,7 @@ struct KastanMCPTools: Sendable {
     }
 
     private static let timetableSchema = stringSchema(
-        "Timetable alias, English catalog name, or IDOS URL slug. Defaults to vlakyautobusymhdvse (All timetables)."
+        "Timetable ID, shortcut, Czech or English name, or ordered word prefixes (e.g. 'va', 'vla aut', 'ž n s'). Custom IDOS slugs are supported. Defaults to vlakyautobusymhdvse (All timetables)."
     )
 
     private static let stationTimetableMunicipalitySchema = stringSchema(

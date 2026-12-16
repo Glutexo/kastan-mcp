@@ -245,6 +245,7 @@ enum MCPToolError: LocalizedError {
     case emptyString(String)
     case invalidType(name: String, expected: String)
     case invalidValue(name: String, value: String, allowed: [String])
+    case ambiguousTimetable(String, [TransitTimetable])
     case unsupportedConnectionOption(
         name: String,
         timetableName: String,
@@ -268,6 +269,9 @@ enum MCPToolError: LocalizedError {
             "Argument '\(name)' must be \(expected)."
         case .invalidValue(let name, let value, let allowed):
             "Invalid value '\(value)' for argument '\(name)'. Use \(allowed.joined(separator: " or "))."
+        case .ambiguousTimetable(let value, let matches):
+            "Ambiguous timetable '\(value)'. Use one of " +
+                matches.map { "\($0.slug) (\($0.displayName))" }.joined(separator: ", ") + "."
         case .unsupportedConnectionOption(let name, let timetableName, let timetableIdentifier):
             "Argument '\(name)' is not supported for timetable \(timetableName) (\(timetableIdentifier))."
         case .outOfRange(let name, let range):

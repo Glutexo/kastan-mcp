@@ -154,7 +154,7 @@ The server advertises these read-only tools:
 | `find_departures` | `station` | Finds departures or arrivals on a station board. |
 | `find_station_timetable` | `line`, `from`, `to` | Loads a Station Timetable for one line, direction, date, and selected stop. |
 | `get_service_detail` | `id` | Loads the complete route, stop times, and information for a returned service. |
-| `list_timetables` | none | Lists known timetable slugs and their English display names. |
+| `list_timetables` | none | Lists timetable slugs and English names. Optionally filter by `query`. |
 
 ### Place, Station, Line, and Stop Search
 
@@ -287,9 +287,34 @@ tracks, distance, stop notes, and service information.
 
 ## Timetables
 
-Unless a tool says otherwise, `timetable` accepts a known Kaštan alias, an English IDOS catalog name, or a custom
-IDOS URL slug. It defaults to `vlakyautobusymhdvse`, called **All timetables** by English IDOS. Use
-`list_timetables` to discover the built-in values. The integrated-system choices mirror the current IDOS catalog:
+Use `list_timetables` without arguments for the full IDOS catalog. Its optional `query` filter and the
+`timetable` argument of all search and detail tools accept the same IDs, Czech and English names,
+[Kaštan CLI shortcuts](https://github.com/Glutexo/kastan-cli/blob/v0.17.0/docs/cli.md#timetables),
+and word beginnings. Case and diacritics are optional.
+
+- Use `v` or `t` for trains, `a` or `b` for buses, `va`, `av`, `tb` or `bt` for both, and `vše` or `all` for all timetables.
+- Try `jmk` or `bm` for IDS JMK / Brno, `fm` for Frýdek-Místek, or `žr` or `zr` for Žďár nad Sázavou.
+- Type the beginnings of words in order. Both `vla aut` and `tra bu` find Trains + Buses. For Žďár nad Sázavou,
+  use `ž n s`, `z n s` or `ž sá`. You can omit the city label and connecting words such as `nad`, `na` and `a`.
+- Exact IDs, aliases, names and shortcuts take precedence. For example, `vla` selects Vlašim.
+
+For example, call `list_timetables` with the following filter to see both Valašské Meziříčí and Velké Meziříčí.
+
+```json
+{"query": "vm"}
+```
+
+The filter runs locally and returns an empty list if no catalog entry matches. When a tool needs one
+timetable, an ambiguous value such as `vm`, `kno` or `v mez` returns an error with the matching names and
+slugs before contacting IDOS. Retry with one of those slugs. An unambiguous shortcut or prefix works directly,
+for example in `find_connections`.
+
+```json
+{"from": "Praha", "to": "Brno", "timetable": "vla aut"}
+```
+
+The `timetable` argument also accepts custom IDOS URL slugs. Unless a tool says otherwise, it defaults to
+`vlakyautobusymhdvse` (**All timetables**). The integrated-system choices mirror the current IDOS catalog:
 `pid`, `idsjmk`, `odis`, `idol`, `idsok`, `iredo`, `duk`, `idpk`, `idzk`, and `ideska`.
 The catalog includes 118 IDOS timetables, including 104 standalone Urban Public Transport cities. Prague uses `pid`.
 The historical slug `vlakyautobusymhd` resolves to All timetables.

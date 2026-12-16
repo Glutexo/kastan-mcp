@@ -113,6 +113,10 @@ import Testing
             .inputSchema.objectValue?["properties"]?.objectValue?["language"]?.objectValue?["enum"] == ["en", "cs"]
     )
 
+    let list = try #require(tools.first { $0.name == "list_timetables" })
+    #expect(list.inputSchema.objectValue?["properties"]?.objectValue?["query"]?.objectValue?["type"] == "string")
+    #expect(list.inputSchema.objectValue?["required"] == nil)
+
     let result: (content: [Tool.Content], isError: Bool?) = try await client.callTool(name: "list_timetables")
     #expect(result.isError == false)
     #expect(text(from: result.content)?.contains("\"slug\" : \"vlakyautobusymhdvse\"") == true)
@@ -125,6 +129,78 @@ import Testing
 
     await client.disconnect()
     await server.stop()
+}
+
+@Test(arguments: [
+    "v": "vlaky", "T": "vlaky", "a": "autobusy", "b": "autobusy",
+    "va": "vlakyautobusy", "av": "vlakyautobusy", "tb": "vlakyautobusy", "bt": "vlakyautobusy",
+    "VŠE": "vlakyautobusymhdvse", "all": "vlakyautobusymhdvse", "vlakyautobusymhd": "vlakyautobusymhdvse",
+    "jmk": "idsjmk", "bm": "idsjmk", "id jm": "idsjmk", "pha": "pid", "ODIS": "odis",
+    "KV": "karlovyvary", "ko": "kolin", "ml": "marianskelazne", "vla": "vlasim",
+    "žr": "zdarnadsazavou", "zr": "zdarnadsazavou", "únl": "ustinadlabem", "ul": "ustinadlabem",
+    " ž n s ": "zdarnadsazavou", "Z N S": "zdarnadsazavou", "ž sá": "zdarnadsazavou",
+    "MHD žď n sá": "zdarnadsazavou", "Žďár nad Sázavou": "zdarnadsazavou",
+    "vla aut": "vlakyautobusy", "TRA  bu": "vlakyautobusy", "Vlaky + autobusy": "vlakyautobusy",
+    "Vsechny jizdni rady": "vlakyautobusymhdvse", "frý mís": "frydekmistek", "zl otr": "zlin",
+])
+func timetableFilterAndToolArgumentsAgree(query: String, slug: String) async throws {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    let list = await tools.call(name: "list_timetables", arguments: ["query": .string(query)])
+    let rows = try #require(list.structuredContent?.objectValue?["timetables"]?.arrayValue)
+    #expect(rows.map { $0.objectValue?["slug"]?.stringValue } == [slug])
+    let json = try #require(text(from: list.content))
+    #expect(try JSONDecoder().decode(Value.self, from: Data(json.utf8)) == list.structuredContent)
+
+    let suggestions = await tools.call(
+        name: "suggest_places", arguments: ["prefix": "Nádraží", "timetable": .string(query)]
+    )
+    #expect(suggestions.isError == false)
+    #expect(await mock.lastSuggestionQuery?.timetableSlug == slug)
+}
+
+@Test(arguments: [
+    "vm": ["valasskemezirici", "velkemezirici"],
+    "v mez": ["valasskemezirici", "velkemezirici"],
+    "kno": ["klasterecnadohri", "kostelecnadorlici"],
+])
+func ambiguousTimetablesOfferChoicesBeforeCallingIDOS(query: String, slugs: [String]) async throws {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    let list = await tools.call(name: "list_timetables", arguments: ["query": .string(query)])
+    let rows = try #require(list.structuredContent?.objectValue?["timetables"]?.arrayValue)
+    #expect(rows.compactMap { $0.objectValue?["slug"]?.stringValue } == slugs)
+
+    let result = await tools.call(
+        name: "find_connections", arguments: ["from": "A", "to": "B", "timetable": .string(query)]
+    )
+    #expect(result.isError == true)
+    let message = try #require(text(from: result.content))
+    for slug in slugs { #expect(message.contains(slug)) }
+    #expect(await mock.lastConnectionRequest == nil)
+}
+
+@Test func timetableFilterOnlyListsCatalogEntriesAndPreservesCustomRequests() async throws {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    for query in ["aut vla", "custom-id"] {
+        let list = await tools.call(name: "list_timetables", arguments: ["query": .string(query)])
+        #expect(list.structuredContent?.objectValue?["timetables"] == .array([]))
+    }
+    for query in [Value.string("  "), .int(1)] {
+        let result = await tools.call(name: "list_timetables", arguments: ["query": query])
+        #expect(result.isError == true)
+    }
+    let custom = await tools.call(
+        name: "find_departures", arguments: ["station": "Praha", "timetable": "custom-id"]
+    )
+    #expect(custom.isError == false)
+    #expect(await mock.lastDeparturesRequest?.timetable.slug == "custom-id")
+    let detail = await tools.call(
+        name: "get_service_detail", arguments: ["id": "legacy", "timetable": "v"]
+    )
+    #expect(detail.isError == false)
+    #expect(await mock.lastServiceTimetable == "vlaky")
 }
 
 @Test func connectionToolPassesValidatedRequestToKastan() async throws {
