@@ -3,7 +3,7 @@
 [← Documentation](README.md)
 
 `ghcr.io/glutexo/kastan-mcp` runs on AMD64 and ARM64 Linux. Use `latest` for the newest stable release,
-a full version such as `0.11.0` for a fixed release, or a minor-version tag such as `0.11` for compatible patch
+a full version such as `0.12.0` for a fixed release, or a minor-version tag such as `0.12` for compatible patch
 updates. The rolling `main` tag tracks the default branch and `sha-<commit>` identifies its exact source revision.
 
 The container runs as the unprivileged numeric user `65532` and includes the CA certificates and libraries
@@ -46,7 +46,7 @@ export KASTAN_MCP_BEARER_TOKEN="$(openssl rand -hex 32)"
 docker run --rm \
   --publish 127.0.0.1:8080:8080 \
   --env KASTAN_MCP_BEARER_TOKEN \
-  ghcr.io/glutexo/kastan-mcp:0.11.0 \
+  ghcr.io/glutexo/kastan-mcp:0.12.0 \
   --transport http \
   --host 0.0.0.0
 ```
@@ -61,7 +61,7 @@ docker run --rm \
   --env KASTAN_MCP_OAUTH_ISSUER=https://your-subdomain.authkit.app \
   --env KASTAN_MCP_OAUTH_RESOURCE=https://mcp.example.com/mcp \
   --env KASTAN_MCP_OAUTH_REQUIRED_SCOPES=openid \
-  ghcr.io/glutexo/kastan-mcp:0.11.0 \
+  ghcr.io/glutexo/kastan-mcp:0.12.0 \
   --transport http \
   --host 0.0.0.0
 ```
