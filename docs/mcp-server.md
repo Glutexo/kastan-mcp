@@ -154,6 +154,7 @@ The server advertises these read-only tools:
 | `find_departures` | `station` | Finds departures or arrivals on a station board. |
 | `find_station_timetable` | `line`, `from`, `to` | Loads a Station Timetable for one line, direction, date, and selected stop. |
 | `get_service_detail` | `id` | Loads the complete route, stop times, and information for a returned service. |
+| [`get_service_calendar`](#service-operating-calendar) | `id` | Lists operating days for a service or checks one day with `date`. |
 | `list_timetables` | none | Lists timetable slugs and English names. Optionally filter by `query`. |
 
 ### Place, Station, Line, and Stop Search
@@ -183,7 +184,7 @@ final Station Timetable request when searching ODIS, IREDO, or IDOL.
 `find_connections` accepts these optional arguments:
 
 - `timetable` selects the IDOS catalog.
-- `date` uses the IDOS `d.M.yyyy` format; omission lets IDOS use the current date.
+- `date` accepts IDOS `d.M.yyyy` or ISO `yyyy-MM-dd`. Omit it for the current date. The returned search request uses IDOS notation.
 - `time` uses the IDOS `H:mm` format; omission lets IDOS use the current time.
 - `isArrival` interprets the requested time as arrival rather than departure when `true`.
 - `limit` defaults to 5 and accepts values from 1 through 20.
@@ -234,7 +235,7 @@ before making an IDOS request. The validated request returned with every result 
 stable values, so another MCP client can reproduce the search without translating an IDOS form.
 
 Kaštan asks IDOS for later connections until it reaches the requested limit or no more results are available.
-Returned legs include the opaque service IDs accepted by `get_service_detail` and any ordered service-information
+Returned legs include the opaque service IDs accepted by `get_service_detail` and `get_service_calendar` and any ordered service-information
 items printed in the result, each with its complete IDOS text and classified category. Low-floor vehicle wording is
 classified as `wheelchair` accessibility instead of general information.
 
@@ -254,7 +255,7 @@ and `to` selects the line direction. The optional arguments are:
 - `timetable` selects an MHD or integrated-transport catalog.
 - `municipality` selects a local catalog inside an integrated system that offers multiple municipalities. It accepts
   a displayed name or short IDOS identifier and follows that catalog's IDOS default when omitted.
-- `date` uses the IDOS `d.M.yyyy` format and defaults to the current date.
+- `date` accepts IDOS `d.M.yyyy` or ISO `yyyy-MM-dd` and defaults to the current date. The returned request uses IDOS notation.
 - `wholeWeek` returns schedules for the whole week when `true`.
 - `language` selects `en` or `cs` for IDOS text and defaults to English.
 
@@ -284,6 +285,30 @@ for legacy IDs that do not, while `language` selects `en` or `cs` and defaults t
 
 Service details include every stop supplied by IDOS, arrival and departure times, tariff zones, platforms or
 tracks, distance, stop notes, and service information.
+
+### Service Operating Calendar
+
+Call `get_service_calendar` with the `id` of one departure or connection leg. Use the complete
+service ID as returned by the search. The optional `timetable` and `language` arguments work
+as in `get_service_detail`. Omit `date` to get all operating days published by IDOS.
+
+```json
+{"id": "vlaky:1-252877-18.12.2026 08:01:00"}
+```
+
+To check a single day, keep the same ID and add `date` in ISO `yyyy-MM-dd` or IDOS `d.M.yyyy`
+format. This is the MCP equivalent of `kastan calendar -d`.
+
+```json
+{"id": "vlaky:1-252877-18.12.2026 08:01:00", "date": "2026-12-24", "language": "cs"}
+```
+
+The result contains `serviceID`, `name`, `timetable`, and a chronological `days` array.
+With `date`, the array contains just the requested day. Each entry has an ISO `date` in the
+provider's time zone and a `status` of `runs`, `doesNotRun`, or `informationUnavailable`.
+The last status also covers dates outside the published calendar. Kaštan uses the operating
+days supplied by IDOS without inferring dates from service notes. Failure to load the
+calendar itself returns an MCP tool error.
 
 ## Timetables
 

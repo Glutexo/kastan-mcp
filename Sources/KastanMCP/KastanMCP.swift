@@ -134,6 +134,12 @@ struct KastanMCPTools: Sendable {
         TransitConnectionOption.allCases.map(\.mcpArgumentName)
     )
 
+    private static let serviceProperties: [String: Value] = [
+        "id": stringSchema("Opaque service ID returned by a connection leg or departure."),
+        "timetable": stringSchema("Optional timetable ID, shortcut, name or word prefixes for legacy service IDs without a timetable slug."),
+        "language": languageSchema,
+    ]
+
     static let definitions: [Tool] = [
         Tool(
             name: "suggest_places",
@@ -193,7 +199,7 @@ struct KastanMCPTools: Sendable {
                     "from": stringSchema("Departure place or station."),
                     "to": stringSchema("Arrival place or station."),
                     "timetable": timetableSchema,
-                    "date": stringSchema("Search date in the IDOS format d.M.yyyy. Omit to let IDOS use the current date."),
+                    "date": searchDateSchema,
                     "time": stringSchema("Search time in the IDOS format H:mm. Omit to let IDOS use the current time."),
                     "isArrival": booleanSchema("When true, the requested time is the arrival time; otherwise it is the departure time."),
                     "onlyDirect": booleanSchema("When true, return direct connections only."),
@@ -237,7 +243,7 @@ struct KastanMCPTools: Sendable {
                 properties: [
                     "station": stringSchema("Station or stop to search at."),
                     "timetable": timetableSchema,
-                    "date": stringSchema("Search date in the IDOS format d.M.yyyy. Omit to let IDOS use the current date."),
+                    "date": searchDateSchema,
                     "time": stringSchema("Search time in the IDOS format H:mm. Omit to let IDOS use the current time."),
                     "isArrival": booleanSchema("When true, find arrivals instead of departures."),
                     "limit": integerSchema("Maximum number of departures or arrivals to return. Defaults to 8.", minimum: 1, maximum: 20),
@@ -258,7 +264,7 @@ struct KastanMCPTools: Sendable {
                     "to": stringSchema("Direction stop for the selected line."),
                     "timetable": timetableSchema,
                     "municipality": stationTimetableMunicipalitySchema,
-                    "date": stringSchema("Search date in the IDOS format d.M.yyyy. Omit to let IDOS use the current date."),
+                    "date": searchDateSchema,
                     "wholeWeek": booleanSchema("When true, return schedules for the whole week instead of one date."),
                     "language": languageSchema,
                 ],
@@ -272,15 +278,24 @@ struct KastanMCPTools: Sendable {
             title: "Get an IDOS service detail",
             description: "Load the complete route, stop times, and information for a service ID returned by a connection leg or departure.",
             inputSchema: objectSchema(
-                properties: [
-                    "id": stringSchema("Opaque service ID returned by Kaštan."),
-                    "timetable": stringSchema("Optional timetable ID, shortcut, name or word prefixes for legacy service IDs without a timetable slug."),
-                    "language": languageSchema,
-                ],
+                properties: serviceProperties,
                 required: ["id"]
             ),
             annotations: readOnlyAnnotations(title: "Get an IDOS service detail"),
             outputSchema: MCPOutputSchemas.serviceDetail
+        ),
+        Tool(
+            name: "get_service_calendar",
+            title: "Get an IDOS service operating calendar",
+            description: "List published operating days for one service from find_connections or find_departures. Supply date to check one day. Missing information does not mean the service does not run.",
+            inputSchema: objectSchema(
+                properties: serviceProperties.merging([
+                    "date": stringSchema("Operating date in d.M.yyyy or ISO yyyy-MM-dd format. Omit for all published days."),
+                ]) { _, new in new },
+                required: ["id"]
+            ),
+            annotations: readOnlyAnnotations(title: "Get an IDOS service operating calendar"),
+            outputSchema: MCPOutputSchemas.serviceCalendar
         ),
         Tool(
             name: "list_timetables",
@@ -316,7 +331,9 @@ struct KastanMCPTools: Sendable {
             case "find_station_timetable":
                 try await findStationTimetable(arguments)
             case "get_service_detail":
-                try await getServiceDetail(arguments)
+                try await getService(arguments, calendar: false)
+            case "get_service_calendar":
+                try await getService(arguments, calendar: true)
             case "list_timetables":
                 try listTimetables(arguments)
             default:
@@ -423,7 +440,7 @@ struct KastanMCPTools: Sendable {
             timetable: timetable,
             from: try arguments.requiredString("from"),
             to: try arguments.requiredString("to"),
-            date: try arguments.optionalString("date"),
+            date: try arguments.searchDate(),
             time: try arguments.optionalString("time"),
             isArrival: try arguments.boolean("isArrival", default: false),
             onlyDirect: try arguments.boolean("onlyDirect", default: false),
@@ -489,7 +506,7 @@ struct KastanMCPTools: Sendable {
         let request = TransitDeparturesRequest(
             timetable: timetable,
             station: try arguments.requiredString("station"),
-            date: try arguments.optionalString("date"),
+            date: try arguments.searchDate(),
             time: try arguments.optionalString("time"),
             isArrival: try arguments.boolean("isArrival", default: false)
         )
@@ -516,7 +533,7 @@ struct KastanMCPTools: Sendable {
             line: try arguments.requiredString("line"),
             from: try arguments.requiredString("from"),
             to: try arguments.requiredString("to"),
-            date: try arguments.optionalString("date"),
+            date: try arguments.searchDate(),
             wholeWeek: try arguments.boolean("wholeWeek", default: false)
         )
         let stationTimetable = try await dataSource.findStationTimetable(
@@ -526,8 +543,12 @@ struct KastanMCPTools: Sendable {
         return StationTimetableOutput(request: request, stationTimetable: stationTimetable)
     }
 
-    private func getServiceDetail(_ values: [String: Value]) async throws -> ServiceDetailOutput {
-        let arguments = try ToolArguments(values, allowed: ["id", "timetable", "language"])
+    /// Both tools resolve the same opaque ID. A date selects a day from the published calendar only.
+    private func getService(_ values: [String: Value], calendar: Bool) async throws -> any Encodable {
+        var allowed = Set(Self.serviceProperties.keys)
+        if calendar { allowed.insert("date") }
+        let arguments = try ToolArguments(values, allowed: allowed)
+        let date = try arguments.serviceDate()
         let id = try arguments.requiredString("id")
         let language = try arguments.idosLanguage("language", default: .english)
         let service: TransitServiceDetail
@@ -540,7 +561,10 @@ struct KastanMCPTools: Sendable {
         } else {
             service = try await dataSource.serviceDetail(id: id, language: language)
         }
-        return ServiceDetailOutput(service: service)
+        guard calendar else { return ServiceDetailOutput(service: service) }
+        let limits = try await dataSource.serviceDateLimits(for: service, language: language)
+        guard !limits.days.isEmpty || date != nil else { throw IDOSError.dateLimitsUnavailable }
+        return ServiceCalendarOutput(service: service, limits: limits, date: date)
     }
 
     private func listTimetables(_ values: [String: Value]) throws -> TimetablesOutput {
@@ -611,6 +635,10 @@ struct KastanMCPTools: Sendable {
             "items": .object(["type": "string", "minLength": 1]),
         ])
     }
+
+    private static let searchDateSchema = stringSchema(
+        "Search date in d.M.yyyy or ISO yyyy-MM-dd format. Omit to let IDOS use the current date."
+    )
 
     private static let timetableSchema = stringSchema(
         "Timetable ID, shortcut, Czech or English name, or ordered word prefixes (e.g. 'va', 'vla aut', 'ž n s'). Custom IDOS slugs are supported. Defaults to vlakyautobusymhdvse (All timetables)."

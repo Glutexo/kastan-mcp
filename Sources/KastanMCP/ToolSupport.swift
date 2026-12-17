@@ -42,6 +42,28 @@ struct ToolArguments {
         return trimmed
     }
 
+    /// Interpret calendar days without converting through the host's local time zone.
+    func serviceDate() throws -> TransitDate? {
+        guard let value = try optionalString("date") else { return nil }
+        let invalid = MCPToolError.invalidValue(name: "date", value: value, allowed: ["d.M.yyyy", "yyyy-MM-dd"])
+        let pattern = #"^(?:[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2})\z"#
+        guard value.range(of: pattern, options: .regularExpression) != nil else { throw invalid }
+        let iso = value.contains("-")
+        let parts = value.split(separator: iso ? "-" : ".").compactMap { Int($0) }
+        guard parts.count == 3 else { throw invalid }
+        let date = TransitDate(year: iso ? parts[0] : parts[2], month: parts[1], day: iso ? parts[2] : parts[0])
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        guard date.year > 0, let instant = date.date(in: calendar), TransitDate(instant, calendar: calendar) == date
+        else { throw invalid }
+        return date
+    }
+
+    /// Keep search request results in the IDOS format for existing clients.
+    func searchDate() throws -> String? {
+        try serviceDate().map { String(format: "%d.%d.%04d", $0.day, $0.month, $0.year) }
+    }
+
     func boolean(_ name: String, default defaultValue: Bool) throws -> Bool {
         guard let value = values[name] else {
             return defaultValue
@@ -509,6 +531,45 @@ struct ServiceDetailOutput: Encodable {
     }
 }
 
+/// A civil date has no UTC offset. Return it in ISO format even when the query used IDOS notation.
+struct ServiceCalendarOutput: Encodable {
+    enum Status: String, Encodable, CaseIterable {
+        case runs, doesNotRun, informationUnavailable
+    }
+
+    struct Day: Encodable {
+        let date: String
+        let status: Status
+
+        init(_ day: TransitDate, _ state: TransitServiceDateLimits.DayStatus?) {
+            date = String(format: "%04d-%02d-%02d", day.year, day.month, day.day)
+            status = switch state {
+            case .runs: .runs
+            case .doesNotRun: .doesNotRun
+            case .informationUnavailable, nil: .informationUnavailable
+            }
+        }
+    }
+
+    let serviceID: String
+    let name: String
+    let timetable: TransitTimetable
+    let days: [Day]
+
+    init(service: TransitServiceDetail, limits: TransitServiceDateLimits, date: TransitDate?) {
+        serviceID = service.id
+        name = service.name
+        timetable = service.timetable
+        if let date {
+            days = [Day(date, limits.status(on: date))]
+        } else {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = limits.timeZone ?? IDOSDataSource.serviceTimeZone
+            days = limits.days.map { Day(TransitDate($0.date, calendar: calendar), $0.status) }
+        }
+    }
+}
+
 struct TimetablesOutput: Encodable {
     let timetables: [TransitTimetable]
 }
@@ -572,6 +633,25 @@ enum MCPOutputSchemas {
     static let serviceDetail = objectSchema(
         properties: ["service": serviceDetailSchema],
         required: ["service"]
+    )
+
+    static let serviceCalendar = objectSchema(
+        properties: [
+            "serviceID": stringSchema,
+            "name": stringSchema,
+            "timetable": timetableSchema,
+            "days": arraySchema(items: objectSchema(
+                properties: [
+                    "date": .object(["type": "string", "format": "date"]),
+                    "status": .object([
+                        "type": "string",
+                        "enum": .array(ServiceCalendarOutput.Status.allCases.map { .string($0.rawValue) }),
+                    ]),
+                ],
+                required: ["date", "status"]
+            )),
+        ],
+        required: ["serviceID", "name", "timetable", "days"]
     )
 
     static let timetables = objectSchema(

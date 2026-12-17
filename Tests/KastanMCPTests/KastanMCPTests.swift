@@ -49,6 +49,7 @@ import Testing
         "find_departures",
         "find_station_timetable",
         "get_service_detail",
+        "get_service_calendar",
         "list_timetables",
     ])
     #expect(tools.allSatisfy { $0.annotations.readOnlyHint == true })
@@ -112,6 +113,12 @@ import Testing
         tools.first { $0.name == "get_service_detail" }?
             .inputSchema.objectValue?["properties"]?.objectValue?["language"]?.objectValue?["enum"] == ["en", "cs"]
     )
+
+    let calendar = try #require(tools.first { $0.name == "get_service_calendar" })
+    #expect(calendar.inputSchema.objectValue?["required"] == ["id"])
+    let fields = try #require(calendar.inputSchema.objectValue?["properties"]?.objectValue)
+    #expect(Set(fields.keys) == ["id", "timetable", "language", "date"])
+    #expect(fields["date"]?.objectValue?["description"]?.stringValue?.contains("yyyy-MM-dd") == true)
 
     let list = try #require(tools.first { $0.name == "list_timetables" })
     #expect(list.inputSchema.objectValue?["properties"]?.objectValue?["query"]?.objectValue?["type"] == "string")
@@ -623,6 +630,89 @@ func ambiguousTimetablesOfferChoicesBeforeCallingIDOS(query: String, slugs: [Str
     #expect(await mock.lastServiceLanguage == .czech)
 }
 
+@Test func serviceCalendarReturnsPublishedCivilDaysAndMatchingJSON() async throws {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    let id = "vlaky:0-74552-18.06.2026 12:04:00"
+    let result = await tools.call(name: "get_service_calendar", arguments: ["id": .string(id)])
+    #expect(result.isError == false)
+    let output = try #require(result.structuredContent)
+    let schema = try #require(KastanMCPTools.definitions.first { $0.name == "get_service_calendar" }?.outputSchema)
+    #expect(schemaValidationErrors(for: output, schema: schema).isEmpty)
+    let json = try #require(text(from: result.content))
+    #expect(try JSONDecoder().decode(Value.self, from: Data(json.utf8)) == output)
+    #expect(output.objectValue?["serviceID"] == .string(id))
+    #expect(output.objectValue?["name"] == "RJ 1051 RegioJet")
+    #expect(output.objectValue?["timetable"]?.objectValue?["slug"] == "vlaky")
+    #expect(output.objectValue?["days"] == [
+        ["date": "2026-06-29", "status": "runs"],
+        ["date": "2026-06-30", "status": "doesNotRun"],
+        ["date": "2026-07-01", "status": "informationUnavailable"],
+    ])
+    #expect(await mock.lastCalendarServiceID == id)
+    #expect(await mock.lastCalendarLanguage == .english)
+}
+
+@Test(arguments: [
+    ("29.6.2026", "2026-06-29", "runs"), ("2026-06-30", "2026-06-30", "doesNotRun"),
+    ("1.7.2026", "2026-07-01", "informationUnavailable"), ("2028-02-29", "2028-02-29", "informationUnavailable"),
+])
+func serviceCalendarChecksOneDate(input: String, iso: String, status: String) async {
+    let mock = MockIDOSClient()
+    let result = await KastanMCPTools(dataSource: mock).call(name: "get_service_calendar", arguments: [
+        "id": "0-74552-18.06.2026 12:04:00", "date": .string(input), "timetable": "v", "language": "cs",
+    ])
+    #expect(result.isError == false)
+    #expect(result.structuredContent?.objectValue?["days"] == [["date": .string(iso), "status": .string(status)]])
+    #expect(await mock.lastServiceTimetable == "vlaky")
+    #expect(await mock.lastServiceLanguage == .czech)
+    #expect(await mock.lastCalendarLanguage == .czech)
+}
+
+@Test func serviceCalendarRejectsInvalidInputBeforeLoadingTheService() async {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    let invalid: [[String: Value]] = [
+        [:], ["id": ""], ["id": "service", "language": "de"], ["id": "service", "extra": true],
+        ["id": "service", "date": 5], ["id": "service", "date": "29.2.2026"],
+        ["id": "service", "date": "2026-04-31"], ["id": "service", "date": "2026-01-01T00:00:00Z"],
+    ]
+    for args in invalid {
+        let result = await tools.call(name: "get_service_calendar", arguments: args)
+        #expect(result.isError == true)
+    }
+    let detail = await tools.call(name: "get_service_detail", arguments: ["id": "service", "date": "2026-01-01"])
+    #expect(detail.isError == true)
+    #expect(await mock.lastServiceID == nil)
+}
+
+@Test func serviceCalendarReportsMissingCalendarAsToolError() async {
+    let tools = KastanMCPTools(dataSource: MockIDOSClient())
+    let result = await tools.call(name: "get_service_calendar", arguments: ["id": "no-calendar"])
+    #expect(result.isError == true)
+    #expect(result.structuredContent == nil)
+    #expect(text(from: result.content)?.contains("operating-day data") == true)
+}
+
+@Test func isoSearchDatesAreSentToIDOSInLocalNotation() async {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    let queries: [(String, [String: Value])] = [
+        ("find_connections", ["from": "Praha", "to": "Brno"]),
+        ("find_departures", ["station": "Praha"]),
+        ("find_station_timetable", ["line": "154", "from": "Strašnická", "to": "Sídliště Libuš", "timetable": "pid"]),
+    ]
+    for (name, var args) in queries {
+        args["date"] = "2026-06-18"
+        let result = await tools.call(name: name, arguments: args)
+        #expect(result.isError == false)
+        #expect(result.structuredContent?.objectValue?["request"]?.objectValue?["date"] == "18.6.2026")
+    }
+    #expect(await mock.lastConnectionRequest?.date == "18.6.2026")
+    #expect(await mock.lastDeparturesRequest?.date == "18.6.2026")
+    #expect(await mock.lastStationTimetableRequest?.date == "18.6.2026")
+}
+
 @Test func invalidToolArgumentsReturnMCPToolErrorsWithoutCallingIDOS() async {
     let mock = MockIDOSClient()
     let tools = KastanMCPTools(dataSource: mock)
@@ -839,6 +929,8 @@ private actor MockIDOSClient: IDOSClienting {
     var lastDeparturesRequest: IDOSDeparturesRequest?
     var lastStationTimetableRequest: IDOSStationTimetableRequest?
     var lastStationTimetableLanguage: IDOSLanguage?
+    var lastCalendarServiceID: String?
+    var lastCalendarLanguage: IDOSLanguage?
     var lastServiceID: String?
     var lastServiceTimetable: String?
     var lastServiceLanguage: IDOSLanguage?
@@ -1016,6 +1108,23 @@ private actor MockIDOSClient: IDOSClienting {
         lastServiceTimetable = timetable.slug
         lastServiceLanguage = language
         return serviceDetailFixture(id: id)
+    }
+
+    func serviceDateLimits(
+        for service: TransitServiceDetail, language: TransitLanguage
+    ) async throws -> TransitServiceDateLimits {
+        lastCalendarServiceID = service.id
+        lastCalendarLanguage = language
+        guard service.id != "no-calendar" else { throw IDOSError.dateLimitsUnavailable }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Pacific/Auckland"))
+        let start = try #require(TransitDate(year: 2026, month: 6, day: 29).date(in: calendar))
+        let statuses: [TransitServiceDateLimits.DayStatus] = [.runs, .doesNotRun, .informationUnavailable]
+        let days = try statuses.enumerated().map { index, status in
+            let date = try #require(calendar.date(byAdding: .day, value: index, to: start))
+            return TransitServiceDateLimits.Day(date: date, status: status)
+        }
+        return TransitServiceDateLimits(referenceDate: start, days: days, timeZone: calendar.timeZone)
     }
 
     private func serviceDetailFixture(id: String) -> IDOSServiceDetail {
