@@ -155,7 +155,27 @@ The server advertises these read-only tools:
 | `find_station_timetable` | `line`, `from`, `to` | Loads a Station Timetable for one line, direction, date, and selected stop. |
 | `get_service_detail` | `id` | Loads the complete route, stop times, and information for a returned service. |
 | [`get_service_calendar`](#service-operating-calendar) | `id` | Lists operating days for a service or checks one day with `date`. |
-| `list_timetables` | none | Lists timetable slugs and English names. Optionally filter by `query`. |
+| `list_timetables` | none | Lists timetable slugs and localized names. Optionally filter by `query`. |
+
+### Result language
+
+Every tool accepts an optional `language` argument. Pass `"cs"` for Czech or `"en"` for English (the default).
+The choice applies to one call over stdio or HTTP. Pass it again when opening a service detail or calendar.
+For example, call `find_departures` with these arguments to request a Czech station board.
+
+```json
+{"station": "Ostrava-Svinov", "timetable": "vlaky", "language": "cs", "limit": 10}
+```
+
+The board uses `Vlaky` for the timetable name and `Zpoždění se neočekává` when IDOS forecasts no delay.
+The same language applies to journey results, place descriptions, timetable legends, service notes, and
+tool errors. The server requests that language from IDOS where supported and translates familiar messages
+that still arrive in the other language. Unrecognized notices and proper names retain their original wording.
+
+Use the original `selectedText`, line suggestion `text`, request arguments, timetable slugs and service IDs in
+subsequent calls. For example, a Czech timetable can show `Autobus 154` while the line argument stays `Bus 154`.
+JSON keys, service categories, transport modes and calendar status codes such as `doesNotRun` remain stable.
+Tool definitions and protocol diagnostics use English.
 
 ### Place, Station, Line, and Stop Search
 

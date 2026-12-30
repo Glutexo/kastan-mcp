@@ -28,7 +28,7 @@ extension IDOSClienting {
 }
 
 /// Same spellings as Kaštan CLI and the macOS picker. District codes take precedence for KV, KO and ML.
-private enum IDOSTimetableSearch {
+enum IDOSTimetableSearch {
     private static let byIdentifier = [
         "vlaky": ["v", "t"],
         "autobusy": ["a", "b"],
@@ -154,7 +154,7 @@ private enum IDOSTimetableSearch {
     }()
 
     /// Only these non-city catalog names differ between Czech and English.
-    private static let czechNames = [
+    static let czechNames = [
         "vlakyautobusymhdvse": "Všechny jízdní řády",
         "vlaky": "Vlaky",
         "autobusy": "Autobusy",

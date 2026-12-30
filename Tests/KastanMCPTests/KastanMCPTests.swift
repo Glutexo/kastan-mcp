@@ -58,6 +58,11 @@ import Testing
         let properties = $0.inputSchema.objectValue?["properties"]?.objectValue
         return properties?["dataSource"] == nil && properties?["source"] == nil
     })
+    for tool in tools {
+        let properties = try #require(tool.inputSchema.objectValue?["properties"]?.objectValue)
+        #expect(properties["language"]?.objectValue?["enum"] == ["en", "cs"])
+        #expect(tool.inputSchema.objectValue?["required"]?.arrayValue?.contains("language") != true)
+    }
     let suggest = try #require(tools.first { $0.name == "suggest_places" })
     #expect(suggest.inputSchema.objectValue?["required"] == ["prefix"])
     let properties = try #require(suggest.inputSchema.objectValue?["properties"]?.objectValue)
@@ -70,7 +75,7 @@ import Testing
             .inputSchema.objectValue?["properties"]?.objectValue
     )
     #expect(Set(connectionProperties.keys) == Set([
-        "from", "to", "timetable", "date", "time", "isArrival", "limit",
+        "from", "to", "timetable", "date", "time", "isArrival", "limit", "language",
     ] + TransitConnectionOption.allCases.map(\.mcpArgumentName)))
     #expect(TransitConnectionOption.allCases.map(\.mcpArgumentName).count == 21)
     #expect(connectionProperties["minimumTransferTime"]?.objectValue?["minimum"] == -1)
@@ -345,7 +350,8 @@ func ambiguousTimetablesOfferChoicesBeforeCallingIDOS(query: String, slugs: [Str
 }
 
 /// Keeps the public IDOS MCP schema stable when library models retain internal timetable routing metadata.
-@Test func nonDefaultTimetableOutputsOmitInternalRoutingMetadataAndMatchTheirSchemas() async throws {
+@Test(arguments: ["en", "cs"])
+func nonDefaultTimetableOutputsOmitInternalRoutingMetadataAndMatchTheirSchemas(language: String) async throws {
     let tools = KastanMCPTools(dataSource: MockIDOSClient())
     let calls: [(name: String, arguments: [String: Value])] = [
         ("suggest_places", ["prefix": "Svinov", "timetable": "odis"]),
@@ -360,11 +366,19 @@ func ambiguousTimetablesOfferChoicesBeforeCallingIDOS(query: String, slugs: [Str
         ),
         ("find_connections", ["from": "Praha", "to": "Brno", "timetable": "odis"]),
         ("find_departures", ["station": "Ostrava-Svinov", "timetable": "odis"]),
+        ("find_station_timetable", ["line": "Bus 154", "from": "Strašnická", "to": "Sídliště Libuš", "timetable": "pid"]),
+        ("get_service_detail", ["id": "vlaky:service"]),
+        ("get_service_calendar", ["id": "vlaky:service"]),
+        ("list_timetables", ["query": "v"]),
     ]
 
     for call in calls {
-        let result = await tools.call(name: call.name, arguments: call.arguments)
+        var arguments = call.arguments
+        arguments["language"] = .string(language)
+        let result = await tools.call(name: call.name, arguments: arguments)
         let structuredContent = try #require(result.structuredContent)
+        let json = try #require(text(from: result.content))
+        #expect(try JSONDecoder().decode(Value.self, from: Data(json.utf8)) == structuredContent)
         let schema = try #require(
             KastanMCPTools.definitions.first { $0.name == call.name }?.outputSchema
         )
@@ -568,12 +582,14 @@ func ambiguousTimetablesOfferChoicesBeforeCallingIDOS(query: String, slugs: [Str
 
     #expect(result.isError == false)
     let timetable = result.structuredContent?.objectValue?["stationTimetable"]?.objectValue
-    #expect(timetable?["lineName"] == "Bus 154")
+    #expect(timetable?["lineName"] == "Autobus 154")
+    #expect(result.structuredContent?.objectValue?["request"]?.objectValue?["line"] == "Bus 154")
     #expect(timetable?["stops"]?.arrayValue?.count == 2)
     #expect(timetable?["stops"]?.arrayValue?.first?.objectValue?["platform"] == "1")
     #expect(timetable?["schedules"]?.arrayValue?.first?.objectValue?["hours"]?.arrayValue?.count == 1)
-    #expect(timetable?["explanations"]?.arrayValue?.first == "A: runs only to stop Háje")
-    #expect(timetable?["notes"]?.arrayValue?.first == "valid from 1.7.2026")
+    #expect(timetable?["explanations"]?.arrayValue?.first == "A: jede jen do zastávky Háje")
+    #expect(timetable?["notes"]?.arrayValue?.first == "platí od 1.7.2026")
+    #expect(timetable?["schedules"]?.arrayValue?.first?.objectValue?["label"] == "17.7.2026 pátek")
     #expect(timetable?["municipality"]?.objectValue?["timetableName"] == "FM")
     let request = await mock.lastStationTimetableRequest
     #expect(request?.line == "Bus 154")
@@ -625,6 +641,9 @@ func ambiguousTimetablesOfferChoicesBeforeCallingIDOS(query: String, slugs: [Str
     )
 
     #expect(result.isError == false)
+    let service = result.structuredContent?.objectValue?["service"]?.objectValue
+    #expect(service?["timetable"]?.objectValue?["displayName"] == "Vlaky")
+    #expect(service?["information"]?.arrayValue?.first == "Dny provozu")
     #expect(await mock.lastServiceID == "0-74552-18.06.2026 12:04:00")
     #expect(await mock.lastServiceTimetable == "odis")
     #expect(await mock.lastServiceLanguage == .czech)
@@ -666,6 +685,7 @@ func serviceCalendarChecksOneDate(input: String, iso: String, status: String) as
     #expect(result.structuredContent?.objectValue?["days"] == [["date": .string(iso), "status": .string(status)]])
     #expect(await mock.lastServiceTimetable == "vlaky")
     #expect(await mock.lastServiceLanguage == .czech)
+    #expect(result.structuredContent?.objectValue?["timetable"]?.objectValue?["displayName"] == "Vlaky")
     #expect(await mock.lastCalendarLanguage == .czech)
 }
 
@@ -711,6 +731,87 @@ func serviceCalendarChecksOneDate(input: String, iso: String, status: String) as
     #expect(await mock.lastConnectionRequest?.date == "18.6.2026")
     #expect(await mock.lastDeparturesRequest?.date == "18.6.2026")
     #expect(await mock.lastStationTimetableRequest?.date == "18.6.2026")
+}
+
+@Test func searchLanguageAppliesToBothOutputsAndDoesNotLeakAcrossCalls() async throws {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    let board = await tools.call(name: "find_departures", arguments: [
+        "station": "Ostrava-Svinov", "timetable": "v", "language": "cs", "limit": 1,
+    ])
+    let output = try #require(board.structuredContent)
+    let json = try #require(text(from: board.content))
+    #expect(try JSONDecoder().decode(Value.self, from: Data(json.utf8)) == output)
+    let departure = try #require(output.objectValue?["departures"]?.arrayValue?.first?.objectValue)
+    #expect(departure["delay"] == "Zpoždění se neočekává")
+    #expect(departure["id"] == "departure-1")
+    let info = try #require(departure["serviceInformation"]?.arrayValue?.first?.objectValue)
+    #expect(info["category"] == "wheelchair")
+    #expect(info["text"] == "vůz vhodný pro přepravu cestujících na vozíku")
+    #expect(output.objectValue?["request"]?.objectValue?["timetable"]?.objectValue?["displayName"] == "Vlaky")
+    #expect(await mock.lastDeparturesRequest?.timetable.displayName == "Trains")
+    #expect(await mock.lastBoardLanguage == .czech)
+
+    let english = await tools.call(name: "find_connections", arguments: ["from": "Praha", "to": "Brno"])
+    let route = try #require(english.structuredContent?.objectValue?["connections"]?.arrayValue?.first?.objectValue)
+    #expect(route["duration"] == "2 h 35 min")
+    #expect(route["legs"]?.arrayValue?.first?.objectValue?["delay"] == "Current delay of 3 min")
+    #expect(await mock.lastConnectionLanguage == .english)
+    let czech = await tools.call(name: "find_connections", arguments: ["from": "Praha", "to": "Brno", "language": "cs"])
+    let connection = try #require(czech.structuredContent?.objectValue?["connections"]?.arrayValue?.first?.objectValue)
+    let leg = try #require(connection["legs"]?.arrayValue?.first?.objectValue)
+    #expect(leg["serviceInformation"]?.arrayValue?.first?.objectValue?["text"] == "bezdrátové připojení k internetu")
+    #expect(await mock.lastConnectionLanguage == .czech)
+}
+
+@Test func localizedLabelsKeepSelectionAndTimetableIdentifiers() async throws {
+    let tools = KastanMCPTools(dataSource: MockIDOSClient())
+    let list = await tools.call(name: "list_timetables", arguments: ["query": "v", "language": "cs"])
+    #expect(list.structuredContent?.objectValue?["timetables"] == [["slug": "vlaky", "displayName": "Vlaky"]])
+    let stations = await tools.call(name: "search_stations", arguments: ["prefix": "Praha", "language": "cs"])
+    #expect(stations.structuredContent?.objectValue?["timetable"]?.objectValue?["displayName"] == "Všechny jízdní řády")
+    let original = TransitSuggestion(selectedText: "Wien; Austria", text: "Wien", description: "municipality, Austria, trains, buses")
+    let place = TransitLanguage.czech.suggestion(original)
+    #expect(place.description == "obec, Rakousko, vlaky, autobusy")
+    #expect(place.selectedText == original.selectedText)
+    #expect(TransitLanguage.english.suggestion(place).description == original.description)
+}
+
+@Test func localizedNoticesRespectQualificationsAndUnknownText() {
+    let cs = TransitLanguage.czech
+    let en = TransitLanguage.english
+    #expect(cs.lineName("Tram 26") == "Tramvaj 26")
+    #expect(en.lineName("Autobus 188") == "Bus 188")
+    #expect(cs.lineName("S5 (Sp 2049 Lysohor)") == "S5 (Sp 2049 Lysohor)")
+    #expect(cs.delay("Arrival has been delayed by 28 minutes") == "Příjezd byl zpožděn o 28 min")
+    #expect(en.delay("Odjezd byl zpožděn o 2 min") == "Departure has been delayed by 2 min")
+    #expect(cs.delay("Currently 2 minutes early") == "Aktuální náskok 2 min")
+    #expect(cs.delay("Current delay of −2 min") == "Aktuální náskok 2 min")
+    #expect(en.delay("Nepředpokládá se zpoždění") == "Delay is not expected")
+    #expect(cs.delay("Departure tends to be on time") == "Odjezd bývá včas")
+    #expect(en.notice("linka S1") == "line S1")
+    #expect(en.notice("platí také jízdní doklady ODIS a IDS JMK (A→B)") == "also accepts tickets for ODIS and IDS JMK (A→B)")
+    #expect(en.notice("přestup na Metro") == "transfer to the underground")
+    #expect(cs.notice("A: request stop") == "A: na znamení")
+    #expect(en.notice("ve vlaku řazen vůz s přípojkou 230 V (Bohumín→Praha hl.n.)") == "coach with PC interface 230 V (Bohumín→Praha hl.n.)")
+    let custom = "Informace dopravce: linka S1, další omezení"
+    #expect(en.notice(custom) == custom)
+}
+
+@Test func languageAndToolErrorsAreValidatedBeforeCallingIDOS() async {
+    let mock = MockIDOSClient()
+    let tools = KastanMCPTools(dataSource: mock)
+    let missing = await tools.call(name: "find_departures", arguments: ["language": "cs"])
+    #expect(text(from: missing.content) == "Chyba: Chybí povinný argument „station“.")
+    let invalid = await tools.call(name: "find_departures", arguments: ["language": "xx", "station": "Praha"])
+    #expect(invalid.isError == true)
+    #expect(await mock.lastDeparturesRequest == nil)
+    let unsupported = await tools.call(name: "find_connections", arguments: [
+        "language": "cs", "from": "Praha", "to": "Brno", "timetable": "autobusy", "bedOrCouchettePreference": "use",
+    ])
+    #expect(text(from: unsupported.content)?.contains("Autobusy (autobusy)") == true)
+    #expect(await mock.lastConnectionRequest == nil)
+    #expect(TransitLanguage.czech.toolError(IDOSError.dateLimitsUnavailable) == "Chyba: IDOS neposkytl informace o dnech provozu tohoto spoje.")
 }
 
 @Test func invalidToolArgumentsReturnMCPToolErrorsWithoutCallingIDOS() async {
@@ -925,6 +1026,8 @@ private actor MockIDOSClient: IDOSClienting {
     var lastStationTimetableStopQuery: StationTimetableStopQuery?
     var lastStationTimetableLineMunicipality: IDOSStationTimetableMunicipality?
     var lastStationTimetableStopMunicipality: IDOSStationTimetableMunicipality?
+    var lastConnectionLanguage: TransitLanguage?
+    var lastBoardLanguage: TransitLanguage?
     var lastConnectionRequest: IDOSConnectionRequest?
     var lastDeparturesRequest: IDOSDeparturesRequest?
     var lastStationTimetableRequest: IDOSStationTimetableRequest?
@@ -1009,6 +1112,16 @@ private actor MockIDOSClient: IDOSClienting {
         )
     }
 
+    func findConnectionsPage(request: TransitConnectionRequest, language: TransitLanguage) async throws -> TransitConnectionPage {
+        lastConnectionLanguage = language
+        return try await TransitConnectionPage(connections: findConnections(request: request))
+    }
+
+    func findDeparturesPage(request: TransitDeparturesRequest, language: TransitLanguage) async throws -> TransitDeparturePage {
+        lastBoardLanguage = language
+        return try await TransitDeparturePage(departures: findDepartures(request: request))
+    }
+
     func findConnections(request: IDOSConnectionRequest) async throws -> [IDOSConnection] {
         lastConnectionRequest = request
         return [
@@ -1027,6 +1140,7 @@ private actor MockIDOSClient: IDOSClienting {
                         fromStation: "Praha hl.n.",
                         arrivalTime: "14:35",
                         toStation: "Brno hl.n.",
+                        delay: "Aktuální zpoždění 3 minuty",
                         serviceInformation: [
                             IDOSServiceInformation(text: "Wireless internet connection"),
                         ]
@@ -1049,6 +1163,7 @@ private actor MockIDOSClient: IDOSClienting {
                 time: "16:01",
                 lineName: "S2",
                 destination: "Opava",
+                delay: "Delay is not expected",
                 serviceInformation: [
                     IDOSServiceInformation(text: "Wheelchair accessible carriage"),
                 ]

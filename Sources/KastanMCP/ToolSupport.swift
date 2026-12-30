@@ -19,7 +19,7 @@ struct ToolArguments {
             throw MCPToolError.missingArgument(name)
         }
         guard let string = value.stringValue else {
-            throw MCPToolError.invalidType(name: name, expected: "a string")
+            throw MCPToolError.invalidType(name: name, expected: .string)
         }
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -29,11 +29,13 @@ struct ToolArguments {
     }
 
     func optionalString(_ name: String) throws -> String? {
-        guard let value = values[name], !value.isNull else {
-            return nil
-        }
+        try Self.optionalString(values[name], name: name)
+    }
+
+    private static func optionalString(_ input: Value?, name: String) throws -> String? {
+        guard let value = input, !value.isNull else { return nil }
         guard let string = value.stringValue else {
-            throw MCPToolError.invalidType(name: name, expected: "a string")
+            throw MCPToolError.invalidType(name: name, expected: .string)
         }
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -69,7 +71,7 @@ struct ToolArguments {
             return defaultValue
         }
         guard let boolean = value.boolValue else {
-            throw MCPToolError.invalidType(name: name, expected: "a boolean")
+            throw MCPToolError.invalidType(name: name, expected: .boolean)
         }
         return boolean
     }
@@ -79,7 +81,7 @@ struct ToolArguments {
             return nil
         }
         guard let boolean = value.boolValue else {
-            throw MCPToolError.invalidType(name: name, expected: "a boolean")
+            throw MCPToolError.invalidType(name: name, expected: .boolean)
         }
         return boolean
     }
@@ -89,7 +91,7 @@ struct ToolArguments {
             return defaultValue
         }
         guard let integer = value.intValue else {
-            throw MCPToolError.invalidType(name: name, expected: "an integer")
+            throw MCPToolError.invalidType(name: name, expected: .integer)
         }
         guard range.contains(integer) else {
             throw MCPToolError.outOfRange(name: name, range: range)
@@ -102,7 +104,7 @@ struct ToolArguments {
             return nil
         }
         guard let integer = value.intValue else {
-            throw MCPToolError.invalidType(name: name, expected: "an integer")
+            throw MCPToolError.invalidType(name: name, expected: .integer)
         }
         guard integer >= minimum else {
             throw MCPToolError.minimum(name: name, value: minimum)
@@ -119,11 +121,11 @@ struct ToolArguments {
 
     private func stringArray(_ value: Value, name: String) throws -> [String] {
         guard let array = value.arrayValue else {
-            throw MCPToolError.invalidType(name: name, expected: "an array of strings")
+            throw MCPToolError.invalidType(name: name, expected: .strings)
         }
         return try array.enumerated().map { index, value in
             guard let string = value.stringValue else {
-                throw MCPToolError.invalidType(name: "\(name)[\(index)]", expected: "a string")
+                throw MCPToolError.invalidType(name: "\(name)[\(index)]", expected: .string)
             }
             let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -134,10 +136,9 @@ struct ToolArguments {
     }
 
     /// Resolves the public language codes accepted by IDOS-backed product text.
-    func idosLanguage(_ name: String, default defaultValue: TransitLanguage) throws -> TransitLanguage {
-        guard let value = try optionalString(name) else {
-            return defaultValue
-        }
+    static func takeLanguage(from values: inout [String: Value]) throws -> TransitLanguage {
+        let name = "language"
+        guard let value = try optionalString(values.removeValue(forKey: name), name: name) else { return .english }
         guard let language = TransitLanguage(rawValue: value) else {
             throw MCPToolError.invalidValue(name: name, value: value, allowed: ["en", "cs"])
         }
@@ -165,7 +166,7 @@ struct ToolArguments {
             return nil
         }
         guard let object = value.objectValue else {
-            throw MCPToolError.invalidType(name: name, expected: "a filter object")
+            throw MCPToolError.invalidType(name: name, expected: .filter)
         }
         let unknown = Set(object.keys).subtracting(["operation", "modes"]).sorted()
         guard unknown.isEmpty else {
@@ -189,13 +190,13 @@ struct ToolArguments {
         guard let modeValues = modesValue.arrayValue, !modeValues.isEmpty else {
             throw MCPToolError.invalidType(
                 name: modesName,
-                expected: "a non-empty array of transport modes"
+                expected: .modes
             )
         }
         let modes = try modeValues.enumerated().map { index, value in
             let modeName = "\(modesName)[\(index)]"
             guard let modeValue = value.stringValue else {
-                throw MCPToolError.invalidType(name: modeName, expected: "a string")
+                throw MCPToolError.invalidType(name: modeName, expected: .string)
             }
             guard let mode = TransitConnectionTransportMode(rawValue: modeValue) else {
                 throw MCPToolError.invalidValue(
@@ -213,7 +214,7 @@ struct ToolArguments {
     func nameFilter(_ name: String) throws -> TransitConnectionNameFilter? {
         guard let value = values[name], !value.isNull else { return nil }
         guard let object = value.objectValue else {
-            throw MCPToolError.invalidType(name: name, expected: "a filter object")
+            throw MCPToolError.invalidType(name: name, expected: .filter)
         }
         let unknown = Set(object.keys).subtracting(["operation", "names"]).sorted()
         guard unknown.isEmpty else {
@@ -233,7 +234,7 @@ struct ToolArguments {
         }
         let names = try stringArray(value, name: namesPath)
         guard let filter = TransitConnectionNameFilter(operation: operation, names: names) else {
-            throw MCPToolError.invalidType(name: namesPath, expected: "a non-empty array of strings")
+            throw MCPToolError.invalidType(name: namesPath, expected: .names)
         }
         return filter
     }
@@ -249,7 +250,7 @@ struct ToolArguments {
             throw MCPToolError.missingArgument(fullName)
         }
         guard let string = value.stringValue else {
-            throw MCPToolError.invalidType(name: fullName, expected: "a string")
+            throw MCPToolError.invalidType(name: fullName, expected: .string)
         }
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -261,18 +262,24 @@ struct ToolArguments {
 
 /// Presents actionable product errors to MCP clients instead of protocol-level failures.
 enum MCPToolError: LocalizedError {
+    enum ArgumentType: String {
+        case string = "a string"
+        case boolean = "a boolean"
+        case integer = "an integer"
+        case strings = "an array of strings"
+        case filter = "a filter object"
+        case modes = "a non-empty array of transport modes"
+        case names = "a non-empty array of strings"
+    }
+
     case unknownTool(String)
     case unknownArguments([String])
     case missingArgument(String)
     case emptyString(String)
-    case invalidType(name: String, expected: String)
+    case invalidType(name: String, expected: ArgumentType)
     case invalidValue(name: String, value: String, allowed: [String])
     case ambiguousTimetable(String, [TransitTimetable])
-    case unsupportedConnectionOption(
-        name: String,
-        timetableName: String,
-        timetableIdentifier: String
-    )
+    case unsupportedConnectionOption(name: String, timetable: TransitTimetable)
     case outOfRange(name: String, range: ClosedRange<Int>)
     case minimum(name: String, value: Int)
     case cannotEncodeResult
@@ -288,14 +295,14 @@ enum MCPToolError: LocalizedError {
         case .emptyString(let name):
             "Argument '\(name)' must not be empty."
         case .invalidType(let name, let expected):
-            "Argument '\(name)' must be \(expected)."
+            "Argument '\(name)' must be \(expected.rawValue)."
         case .invalidValue(let name, let value, let allowed):
             "Invalid value '\(value)' for argument '\(name)'. Use \(allowed.joined(separator: " or "))."
         case .ambiguousTimetable(let value, let matches):
             "Ambiguous timetable '\(value)'. Use one of " +
                 matches.map { "\($0.slug) (\($0.displayName))" }.joined(separator: ", ") + "."
-        case .unsupportedConnectionOption(let name, let timetableName, let timetableIdentifier):
-            "Argument '\(name)' is not supported for timetable \(timetableName) (\(timetableIdentifier))."
+        case .unsupportedConnectionOption(let name, let timetable):
+            "Argument '\(name)' is not supported for timetable \(timetable.displayName) (\(timetable.identifier))."
         case .outOfRange(let name, let range):
             "Argument '\(name)' must be between \(range.lowerBound) and \(range.upperBound)."
         case .minimum(let name, let value):
@@ -556,10 +563,10 @@ struct ServiceCalendarOutput: Encodable {
     let timetable: TransitTimetable
     let days: [Day]
 
-    init(service: TransitServiceDetail, limits: TransitServiceDateLimits, date: TransitDate?) {
+    init(service: TransitServiceDetail, limits: TransitServiceDateLimits, date: TransitDate?, language: TransitLanguage) {
         serviceID = service.id
-        name = service.name
-        timetable = service.timetable
+        name = language.lineName(service.name)
+        timetable = language.timetable(service.timetable)
         if let date {
             days = [Day(date, limits.status(on: date))]
         } else {
