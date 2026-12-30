@@ -5,3 +5,4 @@ dist
 **/.DS_Store
 **/DerivedData
 **/xcuserdata
+gha-creds-*.json

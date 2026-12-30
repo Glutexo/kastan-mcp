@@ -205,6 +205,43 @@ Retain the secret version only for a deliberately short rollback window. After t
 the version and delete the secret if no other revision uses it. Rolling back to a hybrid revision also requires
 temporarily restoring the service account's secret access.
 
+## Automatic release deployments
+
+Publishing the latest stable GitHub Release in `Glutexo/kastan-mcp` starts **Deploy MCP to Cloud Run**.
+Use a tag of the form `vMAJOR.MINOR.PATCH`. Branch pushes, tag pushes alone, drafts and prereleases
+leave production unchanged. To retry the latest release, run the workflow manually on `main`.
+
+The workflow waits for **Container images** to succeed on the same tag and commit. It verifies the
+version and revision labels of the Linux AMD64 image and deploys its immutable digest to the existing
+`kastan-mcp` service in `europe-west3`. Each deployment starts with a single revision serving all traffic.
+The workflow preserves the runtime identity, OAuth configuration and scaling limits.
+
+The candidate receives a temporary URL. Its digest, health, OAuth resource and issuer must match, and
+an unauthenticated MCP call must return 401. Only then can it receive production traffic. Deployments
+run one at a time and recheck the latest release before switching. If the public endpoint checks fail
+after the switch, the workflow attempts to return traffic to the previous revision. Both revision names
+appear in the job log. To switch back manually, use the previous revision from that log:
+
+```sh
+gcloud run services update-traffic "$SERVICE" --project="$PROJECT_ID" --region="$REGION" \
+  --to-revisions="$PREVIOUS_REVISION=100"
+```
+
+### Deployment identity
+
+The repository variables `CLOUD_RUN_PROJECT` and `CLOUD_RUN_PROVIDER` hold the project ID and full
+Workload Identity Federation provider name. GitHub obtains short-lived credentials for
+`kastan-mcp-deploy@$PROJECT_ID.iam.gserviceaccount.com`. Keep the provider restricted to the numeric
+GitHub owner and repository IDs, the `.github/workflows/cloud-run.yml` workflow and either a release
+tag or a manual run on `main`. The deployment account requires these bindings:
+
+- Grant the provider's repository principal set `roles/iam.workloadIdentityUser` on the deployment account.
+- Grant the deployment account `roles/iam.serviceAccountUser` on the dedicated runtime identity.
+- Grant it `run.services.get`, `run.services.update` and `run.revisions.get` on the Kaštan service.
+
+Run `bash .github/scripts/test-cloud-run.sh` to test the release and traffic checks locally with mock
+services. After deployment, use an authenticated MCP client to check live IDOS requests.
+
 ## Operate and Remove
 
 Read recent logs without exposing tokens:

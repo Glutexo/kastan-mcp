@@ -26,6 +26,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v6
 
+      - name: Test release and traffic safeguards
+        run: bash .github/scripts/test-cloud-run.sh
+
       - name: Show toolchain versions
         run: |
           swift --version
